@@ -19,11 +19,86 @@ import (
 	"io"
 	"net/http"
 	"net/http/httputil"
+	"strings"
 
 	"github.com/GoogleCloudPlatform/kubectl-ai/pkg/journal"
 
 	"k8s.io/klog/v2"
 )
+
+const redactedValue = "[REDACTED]"
+
+var sensitiveHeaders = map[string]bool{
+	"authorization":       true,
+	"proxy-authorization": true,
+	"x-api-key":           true,
+	"x-goog-api-key":      true,
+	"api-key":             true,
+	"cookie":              true,
+}
+
+func redactRequest(req *http.Request) {
+	for k := range req.Header {
+		if sensitiveHeaders[strings.ToLower(k)] {
+			req.Header[k] = []string{redactedValue}
+		}
+	}
+
+	if req.URL != nil {
+		if req.URL.User != nil {
+			req.URL.User = nil
+			if req.Header == nil {
+				req.Header = make(http.Header)
+			}
+			req.Header.Set("Authorization", redactedValue)
+		}
+
+		if req.URL.RawQuery != "" {
+			q := req.URL.Query()
+			redacted := false
+			for k := range q {
+				if strings.EqualFold(k, "key") {
+					q.Set(k, redactedValue)
+					redacted = true
+				}
+			}
+			if redacted {
+				req.URL.RawQuery = q.Encode()
+			}
+		}
+	}
+}
+
+// dumpRedactedRequest returns a wire-format dump of req with sensitive headers
+// and query parameters redacted. When req.Body had to be drained (because
+// req.GetBody was unavailable), it returns a fresh ReadCloser in liveBody for
+// the downstream RoundTripper.
+func dumpRedactedRequest(req *http.Request) ([]byte, io.ReadCloser, error) {
+	cloned := req.Clone(req.Context())
+	redactRequest(cloned)
+
+	var liveBody io.ReadCloser
+	if req.Body != nil && req.Body != http.NoBody {
+		if req.GetBody != nil {
+			if bodyCopy, err := req.GetBody(); err == nil {
+				cloned.Body = bodyCopy
+				reqBytes, err := httputil.DumpRequestOut(cloned, true)
+				return reqBytes, nil, err
+			}
+		}
+
+		bodyBytes, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+		_ = req.Body.Close()
+		liveBody = io.NopCloser(bytes.NewReader(bodyBytes))
+		cloned.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	}
+
+	reqBytes, err := httputil.DumpRequestOut(cloned, true)
+	return reqBytes, liveBody, err
+}
 
 // journalingRoundTripper wraps an existing http.RoundTripper to record requests and responses.
 type journalingRoundTripper struct {
@@ -36,8 +111,8 @@ type journalingRoundTripper struct {
 func (jrt *journalingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	recorder := journal.RecorderFromContext(req.Context())
 
-	// Log the outgoing request.
-	reqBytes, err := httputil.DumpRequestOut(req, true)
+	// Log the outgoing request with sensitive headers and query parameters redacted.
+	reqBytes, liveBody, err := dumpRedactedRequest(req)
 	if err == nil {
 		err = recorder.Write(req.Context(), &journal.Event{
 			Action:  journal.ActionHTTPRequest,
@@ -48,8 +123,14 @@ func (jrt *journalingRoundTripper) RoundTrip(req *http.Request) (*http.Response,
 		}
 	}
 
+	outReq := req
+	if liveBody != nil {
+		outReq = req.WithContext(req.Context())
+		outReq.Body = liveBody
+	}
+
 	// Pass the request to the next RoundTripper to make the actual network call.
-	resp, err := jrt.next.RoundTrip(req)
+	resp, err := jrt.next.RoundTrip(outReq)
 	if err != nil {
 		writeErr := recorder.Write(req.Context(), &journal.Event{
 			Action:  journal.ActionHTTPError,
