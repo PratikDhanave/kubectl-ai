@@ -130,10 +130,14 @@ func (t *Kubectl) Run(ctx context.Context, args map[string]any) (any, error) {
 	return ExecuteWithStreamingHandling(ctx, t.executor, command, workDir, env, DetectKubectlStreaming)
 }
 
-// DetectKubectlStreaming checks if a kubectl command is a streaming command
+// DetectKubectlStreaming checks if a kubectl command is a streaming command.
+// Both the short and long flag forms are recognized (-w/--watch, -f/--follow),
+// since either form keeps the command running until it is interrupted.
 func DetectKubectlStreaming(command string) (bool, string) {
-	isWatch := strings.Contains(command, " get ") && strings.Contains(command, " -w")
-	isLogs := strings.Contains(command, " logs ") && strings.Contains(command, " -f")
+	isWatch := strings.Contains(command, " get ") &&
+		(strings.Contains(command, " -w") || strings.Contains(command, " --watch"))
+	isLogs := strings.Contains(command, " logs ") &&
+		(strings.Contains(command, " -f") || strings.Contains(command, " --follow"))
 	isAttach := strings.Contains(command, " attach ")
 
 	if isWatch {
