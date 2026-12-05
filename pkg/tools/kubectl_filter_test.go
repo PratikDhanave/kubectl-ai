@@ -37,7 +37,6 @@ func TestKubectlModifiesResource(t *testing.T) {
 			{"Port-forward complex", "kubectl port-forward deployment/myapp 8080:8080 9000:9000", "no"},
 			{"Port-forward background", "kubectl port-forward svc/nginx 8080:80 &", "no"},
 			{"Get with output", "kubectl get pods -o yaml", "no"},
-			{"Get with output redirection", "kubectl get pods > pods.txt", "no"},
 			{"Get with name", "kubectl get pod nginx", "no"},
 			{"Config view", "kubectl config view", "no"},
 			{"Config get-contexts", "kubectl config get-contexts", "no"},
@@ -91,10 +90,39 @@ func TestKubectlModifiesResource(t *testing.T) {
 		},
 		"special cases": {
 			{"Dry run create", "kubectl create -f pod.yaml --dry-run=client", "no"},
-			{"Dry run apply", "kubectl apply -f deployment.yaml --dry-run", "no"},
+			{"Bare dry-run apply without value", "kubectl apply -f deployment.yaml --dry-run", "yes"},
 			{"Apply with server dry-run", "kubectl apply -f pod.yaml --dry-run=server", "no"},
-			{"Delete with dry-run", "kubectl delete pod nginx --dry-run client", "no"},
+			{"Delete with spaced client dry-run", "kubectl delete pod nginx --dry-run client", "no"},
+			{"Delete with spaced server dry-run", "kubectl delete pod nginx --dry-run server", "no"},
 			{"Auth reconcile with dry-run", "kubectl auth reconcile -f rbac.yaml --dry-run=client", "no"},
+			{"Apply with dry-run=none", "kubectl apply -f pod.yaml --dry-run=none", "yes"},
+			{"Apply with spaced dry-run none", "kubectl apply -f pod.yaml --dry-run none", "yes"},
+			{"Apply with dry-run=false", "kubectl apply -f pod.yaml --dry-run=false", "yes"},
+			{"Apply with spaced dry-run false", "kubectl apply -f pod.yaml --dry-run false", "yes"},
+			{"Apply with unrecognized dry-run value", "kubectl apply -f pod.yaml --dry-run=invalid", "yes"},
+			{"Apply with empty dry-run value", "kubectl apply -f pod.yaml --dry-run=", "yes"},
+			{"Repeated dry-run client then none", "kubectl apply -f pod.yaml --dry-run=client --dry-run=none", "yes"},
+			{"Repeated dry-run none then client", "kubectl apply -f pod.yaml --dry-run=none --dry-run=client", "yes"},
+			{"Repeated dry-run client then server", "kubectl apply -f pod.yaml --dry-run=client --dry-run=server", "yes"},
+			{"Repeated dry-run client twice", "kubectl apply -f pod.yaml --dry-run=client --dry-run=client", "yes"},
+			{"Repeated dry-run server then false", "kubectl apply -f pod.yaml --dry-run=server --dry-run=false", "yes"},
+			{"Repeated spaced dry-run client then none", "kubectl apply -f pod.yaml --dry-run client --dry-run none", "yes"},
+			{"Repeated spaced dry-run none then server", "kubectl apply -f pod.yaml --dry-run none --dry-run server", "yes"},
+			{"Repeated dry-run client then bare dry-run", "kubectl apply -f pod.yaml --dry-run=client --dry-run", "yes"},
+			{"Repeated bare dry-run then dry-run=client", "kubectl apply -f pod.yaml --dry-run --dry-run=client", "yes"},
+			{"Spaced dry-run client before subverb", "kubectl rollout --dry-run client restart deployment nginx", "no"},
+			{"Spaced dry-run none before subverb", "kubectl rollout --dry-run none restart deployment nginx", "yes"},
+		},
+		"shell redirections": {
+			{"Get with output redirection", "kubectl get pods > pods.txt", "unknown"},
+			{"Get with append redirection", "kubectl get pods >> pods.txt", "unknown"},
+			{"Get with stderr to stdout redirection", "kubectl get pods 2>&1", "unknown"},
+			{"Get with stderr to dev null", "kubectl get pods 2>/dev/null", "unknown"},
+			{"Get with combined redirection", "kubectl get pods &> pods.txt", "unknown"},
+			{"Get with input redirection", "kubectl get pods < input.txt", "unknown"},
+			{"Write command with output redirection", "kubectl delete pod nginx > out.txt", "unknown"},
+			{"Apply with heredoc", "kubectl apply -f - <<EOF\napiVersion: v1\nkind: Pod\nEOF", "unknown"},
+			{"Quoted greater-than in jsonpath is not a redirect", "kubectl get pods -o jsonpath='{.items[?(@.status.restartCount>0)].metadata.name}'", "no"},
 		},
 		"edge cases": {
 			{"Command with pipe", "kubectl get pods | grep nginx", "unknown"},
@@ -183,12 +211,25 @@ func TestKubectlAnalyzerComponents(t *testing.T) {
 			hasDryRunExpected bool
 		}{
 			{"kubectl apply -f deploy.yaml --dry-run=client", "apply", "deploy.yaml", true},
-			{"kubectl apply -f deploy.yaml --dry-run", "apply", "deploy.yaml", true},
+			{"kubectl apply -f deploy.yaml --dry-run", "apply", "deploy.yaml", false},
 			{"kubectl delete pod nginx --dry-run client", "delete", "pod", true},
+			{"kubectl delete pod nginx --dry-run server", "delete", "pod", true},
 			{"kubectl delete pod nginx --dry-run=server", "delete", "pod", true},
+			{"kubectl apply -f deploy.yaml --dry-run=none", "apply", "deploy.yaml", false},
+			{"kubectl apply -f deploy.yaml --dry-run=false", "apply", "deploy.yaml", false},
+			{"kubectl apply -f deploy.yaml --dry-run none", "apply", "deploy.yaml", false},
+			{"kubectl apply -f deploy.yaml --dry-run=client --dry-run=none", "apply", "deploy.yaml", false},
+			{"kubectl apply -f deploy.yaml --dry-run=none --dry-run=client", "apply", "deploy.yaml", false},
+			{"kubectl apply -f deploy.yaml --dry-run=client --dry-run=server", "apply", "deploy.yaml", false},
+			{"kubectl apply -f deploy.yaml --dry-run --dry-run=client", "apply", "deploy.yaml", false},
+			{"kubectl apply --dry-run -f deploy.yaml", "apply", "deploy.yaml", false},
+			{"kubectl --dry-run client apply -f deploy.yaml", "apply", "deploy.yaml", true},
+			{"kubectl rollout --dry-run server restart deployment nginx", "rollout", "restart", true},
+			{"kubectl rollout --dry-run none restart deployment nginx", "rollout", "restart", false},
 			{"kubectl apply -f deploy.yaml", "apply", "deploy.yaml", false},
 			{"kubectl get pods --dry", "get", "pods", false}, // Not a valid dry-run flag
-			{"echo --dry-run", "", "", true},                 // The current implementation doesn't check if it's kubectl
+			{"echo --dry-run", "", "", false},                // Bare --dry-run without client/server value
+			{"echo --dry-run=client", "", "", true},          // The current implementation doesn't check if it's kubectl
 			{"kubectl rollout status deployment nginx", "rollout", "status", false},
 		}
 
@@ -259,7 +300,7 @@ func TestKubectlCommandParsing(t *testing.T) {
 
 		// Environment variables
 		{"env var prefix", "KUBECONFIG=/path/config kubectl get pods", "no", "environment variable prefix"},
-		{"multiple env vars", "KUBECONFIG=/config NS=default kubectl apply -f deploy.yaml --dry-run", "no", "multiple environment variables"},
+		{"multiple env vars", "KUBECONFIG=/config NS=default kubectl apply -f deploy.yaml --dry-run=client", "no", "multiple environment variables"},
 
 		// Complex scenarios
 		{"long path", "/very/long/path/to/kubectl get pods", "no", "very long path"},
@@ -284,7 +325,8 @@ func TestKubectlCommandParsing(t *testing.T) {
 
 		// Dry run scenarios
 		{"dry run create", "/usr/bin/kubectl create -f pod.yaml --dry-run=client", "no", "dry run with path"},
-		{"dry run apply", "kubectl.exe apply -f deploy.yaml --dry-run", "no", "Windows dry run"},
+		{"dry run apply", "kubectl.exe apply -f deploy.yaml --dry-run=server", "no", "Windows dry run"},
+		{"dry run none", "kubectl.exe apply -f deploy.yaml --dry-run=none", "yes", "Windows dry run none"},
 	}
 
 	for _, tt := range tests {
