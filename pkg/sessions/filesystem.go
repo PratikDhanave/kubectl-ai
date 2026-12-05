@@ -102,7 +102,7 @@ func (f *filesystemStore) CreateSession(session *api.Session) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(sessionPath, 0o755); err != nil {
+	if err := os.MkdirAll(sessionPath, sessionDirPerm); err != nil {
 		return err
 	}
 
@@ -121,7 +121,7 @@ func (f *filesystemStore) CreateSession(session *api.Session) error {
 		return err
 	}
 
-	return os.WriteFile(filepath.Join(sessionPath, "metadata.yaml"), data, 0o644)
+	return os.WriteFile(filepath.Join(sessionPath, "metadata.yaml"), data, sessionFilePerm)
 }
 
 func (f *filesystemStore) UpdateSession(session *api.Session) error {
@@ -156,7 +156,7 @@ func (f *filesystemStore) UpdateSession(session *api.Session) error {
 		return err
 	}
 
-	return os.WriteFile(metadataPath, data, 0o644)
+	return os.WriteFile(metadataPath, data, sessionFilePerm)
 }
 
 func (f *filesystemStore) ListSessions() ([]*api.Session, error) {
@@ -218,7 +218,7 @@ func (s *FileChatMessageStore) AddChatMessage(record *api.Message) error {
 	defer s.mu.Unlock()
 
 	// Ensure directory exists
-	if err := os.MkdirAll(s.Path, 0o755); err != nil {
+	if err := os.MkdirAll(s.Path, sessionDirPerm); err != nil {
 		return err
 	}
 
@@ -250,7 +250,7 @@ func (s *FileChatMessageStore) AddChatMessage(record *api.Message) error {
 		return err
 	}
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, sessionFilePerm)
 	if err != nil {
 		return err
 	}
@@ -359,11 +359,11 @@ func (s *FileChatMessageStore) readMessages() ([]*api.Message, error) {
 }
 
 func (s *FileChatMessageStore) writeMessages(messages []*api.Message) error {
-	if err := os.MkdirAll(s.Path, 0o755); err != nil {
+	if err := os.MkdirAll(s.Path, sessionDirPerm); err != nil {
 		return err
 	}
 
-	f, err := os.OpenFile(s.HistoryPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(s.HistoryPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, sessionFilePerm)
 	if err != nil {
 		return err
 	}
