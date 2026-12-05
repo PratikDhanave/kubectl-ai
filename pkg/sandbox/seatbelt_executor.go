@@ -19,41 +19,30 @@ package sandbox
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"os/exec"
 )
 
 // Seatbelt executes commands in a seatbelt sandbox.
-type Seatbelt struct {
-	local *Local
-}
+type Seatbelt struct{}
 
 // NewSeatbeltExecutor creates a new SeatbeltExecutor.
 func NewSeatbeltExecutor() *Seatbelt {
-	return &Seatbelt{
-		local: NewLocalExecutor(),
-	}
+	return &Seatbelt{}
 }
 
 // Execute executes the command in the seatbelt sandbox.
 func (e *Seatbelt) Execute(ctx context.Context, command string, env []string, workDir string) (*ExecResult, error) {
-	// Use the provided context directly
-	cmdCtx := ctx
-
-	// This profile allows reading/writing to the working directory and /tmp,
-	// but denies writing to other system locations by default (implicitly, though 'allow default' is permissive).
-
-	// Use a basic profile for now.
-	wrappedCommand := fmt.Sprintf("sandbox-exec -p %q /bin/bash -c %q", "(version 1) (allow default)", command)
-	cmd := exec.CommandContext(cmdCtx, "/bin/bash", "-c", wrappedCommand)
-	cmd.Dir = workDir
-	cmd.Env = env
+	cmd, err := buildSeatbeltCommand(ctx, command, env, workDir)
+	if err != nil {
+		return nil, err
+	}
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 
 	result := &ExecResult{
 		Command:  command,
@@ -64,7 +53,8 @@ func (e *Seatbelt) Execute(ctx context.Context, command string, env []string, wo
 
 	if err != nil {
 		result.Error = err.Error()
-		if exitErr, ok := err.(*exec.ExitError); ok {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
 			result.ExitCode = exitErr.ExitCode()
 		} else {
 			result.ExitCode = 1
