@@ -97,10 +97,15 @@ func kubectlModifiesResource(command string) string {
 
 	hasReadCommand := false
 	foundWrite := false
+	hasRedirect := false
 	numCmds := 0
 
 	// Single pass through all command calls
 	syntax.Walk(file, func(node syntax.Node) bool {
+		if _, ok := node.(*syntax.Redirect); ok {
+			hasRedirect = true
+			return false
+		}
 		if call, ok := node.(*syntax.CallExpr); ok {
 			result := analyzeCall(call)
 
@@ -121,6 +126,11 @@ func kubectlModifiesResource(command string) string {
 		}
 		return true
 	})
+
+	if hasRedirect {
+		klog.Infof("KubectlModifiesResource result: unknown for command: %q, shell redirection found", command)
+		return "unknown"
+	}
 
 	if numCmds > 1 {
 		// if it's a composite bash command, we should err on the side of caution and return unknown
@@ -222,11 +232,30 @@ func analyzeCall(call *syntax.CallExpr) string {
 	return "unknown"
 }
 
+func isDryRunValue(val string) bool {
+	return val == "client" || val == "server"
+}
+
 // parseKubectlArgs extracts verb, subverb, and dry-run flag from kubectl arguments
 func parseKubectlArgs(args []string) (verb, subVerb string, hasDryRun bool) {
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "--dry-run") {
-			hasDryRun = true
+	dryRunCount := 0
+	dryRunValid := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--dry-run" {
+			dryRunCount++
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				dryRunValid = isDryRunValue(args[i])
+			} else {
+				dryRunValid = false
+			}
+			continue
+		}
+		if val, ok := strings.CutPrefix(arg, "--dry-run="); ok {
+			dryRunCount++
+			dryRunValid = isDryRunValue(val)
+			continue
 		}
 		if !strings.HasPrefix(arg, "-") {
 			if verb == "" {
@@ -236,5 +265,5 @@ func parseKubectlArgs(args []string) (verb, subVerb string, hasDryRun bool) {
 			}
 		}
 	}
-	return verb, subVerb, hasDryRun
+	return verb, subVerb, dryRunCount == 1 && dryRunValid
 }
