@@ -15,15 +15,16 @@
 package html
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	stdhtml "html"
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"sync"
 	"time"
 
@@ -107,12 +108,16 @@ type HTMLUserInterface struct {
 
 	broadcasterCancels map[string]context.CancelFunc
 	baseCtx            context.Context
+	csrfToken          string
 }
 
 var _ ui.UI = &HTMLUserInterface{}
 
 func NewHTMLUserInterface(manager *agent.AgentManager, sessionManager *sessions.SessionManager, defaultModel, defaultProvider string, listenAddress string, journal journal.Recorder) (*HTMLUserInterface, error) {
-	mux := http.NewServeMux()
+	csrfToken, err := generateCSRFToken()
+	if err != nil {
+		return nil, err
+	}
 
 	u := &HTMLUserInterface{
 		manager:            manager,
@@ -122,6 +127,7 @@ func NewHTMLUserInterface(manager *agent.AgentManager, sessionManager *sessions.
 		journal:            journal,
 		broadcasters:       make(map[string]*Broadcaster),
 		broadcasterCancels: make(map[string]context.CancelFunc),
+		csrfToken:          csrfToken,
 	}
 
 	// Register callback to listen to new agents
@@ -131,17 +137,8 @@ func NewHTMLUserInterface(manager *agent.AgentManager, sessionManager *sessions.
 
 	httpServer := &http.Server{
 		Addr:    listenAddress,
-		Handler: mux,
+		Handler: u.handler(),
 	}
-
-	mux.HandleFunc("GET /", u.serveIndex)
-	mux.HandleFunc("GET /api/sessions", u.handleListSessions)
-	mux.HandleFunc("POST /api/sessions", u.handleCreateSession)
-	mux.HandleFunc("POST /api/sessions/{id}/rename", u.handleRenameSession)
-	mux.HandleFunc("DELETE /api/sessions/{id}", u.handleDeleteSession)
-	mux.HandleFunc("GET /api/sessions/{id}/stream", u.handleSessionStream)
-	mux.HandleFunc("POST /api/sessions/{id}/send-message", u.handlePOSTSendMessage)
-	mux.HandleFunc("POST /api/sessions/{id}/choose-option", u.handlePOSTChooseOption)
 
 	httpServerListener, err := net.Listen("tcp", listenAddress)
 	if err != nil {
@@ -164,6 +161,19 @@ func NewHTMLUserInterface(manager *agent.AgentManager, sessionManager *sessions.
 	u.markdownRenderer = mdRenderer
 
 	return u, nil
+}
+
+func (u *HTMLUserInterface) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", u.serveIndex)
+	mux.HandleFunc("GET /api/sessions", u.handleListSessions)
+	mux.HandleFunc("POST /api/sessions", u.handleCreateSession)
+	mux.HandleFunc("POST /api/sessions/{id}/rename", u.handleRenameSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}", u.handleDeleteSession)
+	mux.HandleFunc("GET /api/sessions/{id}/stream", u.handleSessionStream)
+	mux.HandleFunc("POST /api/sessions/{id}/send-message", u.handlePOSTSendMessage)
+	mux.HandleFunc("POST /api/sessions/{id}/choose-option", u.handlePOSTChooseOption)
+	return CSRFMiddleware(u.csrfToken, mux)
 }
 
 func (u *HTMLUserInterface) Run(ctx context.Context) error {
@@ -195,8 +205,10 @@ func (u *HTMLUserInterface) Run(ctx context.Context) error {
 var indexHTML []byte
 
 func (u *HTMLUserInterface) serveIndex(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Content-Type", "text/html")
-	w.Write(indexHTML)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	rendered := bytes.Replace(indexHTML, []byte(csrfTokenPlaceholder), []byte(stdhtml.EscapeString(u.csrfToken)), 1)
+	w.Write(rendered)
 }
 
 func (u *HTMLUserInterface) handleSessionStream(w http.ResponseWriter, req *http.Request) {
@@ -308,12 +320,14 @@ func (u *HTMLUserInterface) handleRenameSession(w http.ResponseWriter, req *http
 		return
 	}
 
-	if err := req.ParseForm(); err != nil {
+	var form struct {
+		Name string `json:"name"`
+	}
+	if err := ParseForm(req, &form); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	newName := req.FormValue("name")
-	if newName == "" {
+	if form.Name == "" {
 		http.Error(w, "missing name", http.StatusBadRequest)
 		return
 	}
@@ -324,7 +338,7 @@ func (u *HTMLUserInterface) handleRenameSession(w http.ResponseWriter, req *http
 		return
 	}
 
-	session.Name = newName
+	session.Name = form.Name
 	if err := u.manager.UpdateLastAccessed(session); err != nil { // UpdateLastAccessed also saves the session
 		log.Error(err, "updating session")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -332,7 +346,7 @@ func (u *HTMLUserInterface) handleRenameSession(w http.ResponseWriter, req *http
 	}
 
 	if agent, err := u.manager.GetAgent(ctx, id); err == nil {
-		agent.Session.Name = newName
+		agent.Session.Name = form.Name
 		// Broadcast update
 		if data, err := u.getSessionStateJSON(agent.Session); err == nil {
 			u.getBroadcaster(id).Broadcast(data)
@@ -381,14 +395,15 @@ func (u *HTMLUserInterface) handlePOSTSendMessage(w http.ResponseWriter, req *ht
 		return
 	}
 
-	if err := req.ParseForm(); err != nil {
+	var form struct {
+		Query string `json:"q"`
+	}
+	if err := ParseForm(req, &form); err != nil {
 		log.Error(err, "parsing form")
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	q := req.FormValue("q")
-	if q == "" {
+	if form.Query == "" {
 		http.Error(w, "missing query", http.StatusBadRequest)
 		return
 	}
@@ -402,7 +417,7 @@ func (u *HTMLUserInterface) handlePOSTSendMessage(w http.ResponseWriter, req *ht
 	}
 
 	// Send the message to the agent
-	agent.Input <- &api.UserInputResponse{Query: q}
+	agent.Input <- &api.UserInputResponse{Query: form.Query}
 
 	w.WriteHeader(http.StatusOK)
 }
@@ -417,21 +432,16 @@ func (u *HTMLUserInterface) handlePOSTChooseOption(w http.ResponseWriter, req *h
 		return
 	}
 
-	if err := req.ParseForm(); err != nil {
+	var form struct {
+		Choice *int `json:"choice"`
+	}
+	if err := ParseForm(req, &form); err != nil {
 		log.Error(err, "parsing form")
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	choice := req.FormValue("choice")
-	if choice == "" {
+	if form.Choice == nil {
 		http.Error(w, "missing choice", http.StatusBadRequest)
-		return
-	}
-
-	choiceIndex, err := strconv.Atoi(choice)
-	if err != nil {
-		http.Error(w, "invalid choice", http.StatusBadRequest)
 		return
 	}
 
@@ -443,7 +453,7 @@ func (u *HTMLUserInterface) handlePOSTChooseOption(w http.ResponseWriter, req *h
 	}
 
 	// Send the choice to the agent
-	agent.Input <- &api.UserChoiceResponse{Choice: choiceIndex}
+	agent.Input <- &api.UserChoiceResponse{Choice: *form.Choice}
 
 	w.WriteHeader(http.StatusOK)
 }

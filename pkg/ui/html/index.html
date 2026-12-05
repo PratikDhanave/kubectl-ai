@@ -4,6 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="__CSRF_TOKEN__">
     <title>kubectl-ai</title>
     <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
@@ -322,6 +323,20 @@
     <script type="text/babel">
         const { useState, useEffect, useRef } = React;
 
+        const apiFetch = (url, options = {}) => {
+            const method = (options.method || 'GET').toUpperCase();
+            if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+                const headers = new Headers(options.headers || {});
+                const meta = document.querySelector('meta[name="csrf-token"]');
+                const token = meta ? meta.getAttribute('content') : '';
+                if (token) {
+                    headers.set('X-CSRF-Token', token);
+                }
+                return fetch(url, { ...options, headers });
+            }
+            return fetch(url, options);
+        };
+
         function App() {
             const [messages, setMessages] = useState([]);
             const [input, setInput] = useState('');
@@ -405,7 +420,7 @@
 
             const fetchSessions = async () => {
                 try {
-                    const res = await fetch('api/sessions');
+                    const res = await apiFetch('api/sessions');
                     if (res.ok) {
                         const data = await res.json();
                         data.sort((a, b) => new Date(b.LastModified) - new Date(a.LastModified));
@@ -425,7 +440,7 @@
 
             const handleNewSession = async () => {
                 try {
-                    const res = await fetch('api/sessions', { method: 'POST' });
+                    const res = await apiFetch('api/sessions', { method: 'POST' });
                     if (res.ok) {
                         const data = await res.json();
                         if (data.id) {
@@ -447,10 +462,10 @@
             const handleDeleteSession = async (id) => {
                 if (!confirm('Are you sure you want to delete this session?')) return;
                 try {
-                    const res = await fetch(`api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                    const res = await apiFetch(`api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
                     if (res.ok) {
                         // Fetch updated list
-                        const sessionsRes = await fetch('api/sessions');
+                        const sessionsRes = await apiFetch('api/sessions');
                         if (sessionsRes.ok) {
                             const data = await sessionsRes.json();
                             data.sort((a, b) => new Date(b.LastModified) - new Date(a.LastModified));
@@ -532,7 +547,7 @@
                 if (!message.trim() || !currentSessionId) return;
 
                 try {
-                    const response = await fetch(`api/sessions/${encodeURIComponent(currentSessionId)}/send-message`, {
+                    const response = await apiFetch(`api/sessions/${encodeURIComponent(currentSessionId)}/send-message`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                         body: 'q=' + encodeURIComponent(message)
@@ -549,7 +564,7 @@
             const chooseOption = async (optionIndex) => {
                 if (!currentSessionId) return;
                 try {
-                    await fetch(`api/sessions/${encodeURIComponent(currentSessionId)}/choose-option`, {
+                    await apiFetch(`api/sessions/${encodeURIComponent(currentSessionId)}/choose-option`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                         body: 'choice=' + encodeURIComponent(optionIndex)
