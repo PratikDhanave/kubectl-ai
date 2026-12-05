@@ -186,7 +186,11 @@ func (o *Options) InitDefaults() {
 	o.KubeConfigPath = ""
 	o.PromptTemplateFilePath = ""
 	o.ExtraPromptPaths = []string{}
-	o.TracePath = filepath.Join(os.TempDir(), "kubectl-ai-trace.txt")
+	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
+		o.TracePath = filepath.Join(homeDir, ".local", "kubectl-ai", "trace.txt")
+	} else {
+		o.TracePath = ""
+	}
 	o.RemoveWorkDir = false
 	o.ToolConfigPaths = defaultToolConfigPaths
 	// Default to terminal UI
@@ -426,20 +430,11 @@ func RunRootCommand(ctx context.Context, opt Options, args []string) error {
 
 	klog.Info("Application started", "pid", os.Getpid())
 
-	var recorder journal.Recorder
-	if opt.TracePath != "" {
-		var fileRecorder journal.Recorder
-		fileRecorder, err = journal.NewFileRecorder(opt.TracePath)
-		if err != nil {
-			return fmt.Errorf("creating trace recorder: %w", err)
-		}
-		defer fileRecorder.Close()
-		recorder = fileRecorder
-	} else {
-		// Ensure we always have a recorder, to avoid nil checks
-		recorder = &journal.LogRecorder{}
-		defer recorder.Close()
+	recorder, err := newTraceRecorder(opt.TracePath)
+	if err != nil {
+		return err
 	}
+	defer recorder.Close()
 
 	// Initialize session management
 	var session *api.Session
@@ -565,6 +560,23 @@ func RunRootCommand(ctx context.Context, opt Options, args []string) error {
 	}
 
 	return nil
+}
+
+func newTraceRecorder(tracePath string) (journal.Recorder, error) {
+	if tracePath == "" {
+		// Ensure we always have a recorder, to avoid nil checks
+		return &journal.LogRecorder{}, nil
+	}
+	if dir := filepath.Dir(tracePath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("creating trace directory %q: %w", dir, err)
+		}
+	}
+	fileRecorder, err := journal.NewFileRecorder(tracePath)
+	if err != nil {
+		return nil, fmt.Errorf("creating trace recorder: %w", err)
+	}
+	return fileRecorder, nil
 }
 
 func handleCustomTools(toolConfigPaths []string) error {
