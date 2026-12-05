@@ -26,9 +26,9 @@ var (
 	readOnlyOps = map[string]bool{
 		"get": true, "describe": true, "explain": true, "top": true,
 		"logs": true, "api-resources": true, "api-versions": true,
-		"version": true, "config": true, "cluster-info": true,
-		"wait": true, "auth": true, "diff": true, "kustomize": true,
-		"help": true, "options": true, "proxy": true,
+		"version": true, "cluster-info": true,
+		"wait": true, "diff": true, "kustomize": true,
+		"help": true, "options": true,
 		"completion": true, "convert": true, "events": true,
 		"port-forward": true, "can-i": true, "whoami": true,
 	}
@@ -44,6 +44,17 @@ var (
 	}
 
 	readOnlySubOps = map[string]map[string]bool{
+		"auth": {
+			"can-i":  true,
+			"whoami": true,
+		},
+		"config": {
+			"current-context": true,
+			"get-clusters":    true,
+			"get-contexts":    true,
+			"get-users":       true,
+			"view":            true,
+		},
 		"rollout": {
 			"history": true,
 			"status":  true,
@@ -51,6 +62,21 @@ var (
 	}
 
 	writeSubOps = map[string]map[string]bool{
+		"auth": {
+			"reconcile": true,
+		},
+		"config": {
+			"delete-cluster":  true,
+			"delete-context":  true,
+			"delete-user":     true,
+			"rename-context":  true,
+			"set":             true,
+			"set-cluster":     true,
+			"set-context":     true,
+			"set-credentials": true,
+			"unset":           true,
+			"use-context":     true,
+		},
 		"rollout": {
 			"pause":   true,
 			"restart": true,
