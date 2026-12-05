@@ -24,7 +24,12 @@ import (
 	"github.com/GoogleCloudPlatform/kubectl-ai/pkg/api"
 )
 
-const sessionsDirName = "sessions"
+const (
+	sessionsDirName = "sessions"
+
+	sessionDirPerm  os.FileMode = 0o700
+	sessionFilePerm os.FileMode = 0o600
+)
 
 type Metadata struct {
 	ProviderID   string    `json:"providerID"`
@@ -52,7 +57,7 @@ func NewStore(backend string) (Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := os.MkdirAll(basePath, 0o755); err != nil {
+		if err := os.MkdirAll(basePath, sessionDirPerm); err != nil {
 			return nil, err
 		}
 		return newFilesystemStore(basePath), nil
