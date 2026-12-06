@@ -112,6 +112,11 @@ func TestKubectlModifiesResource(t *testing.T) {
 			{"Repeated bare dry-run then dry-run=client", "kubectl apply -f pod.yaml --dry-run --dry-run=client", "yes"},
 			{"Spaced dry-run client before subverb", "kubectl rollout --dry-run client restart deployment nginx", "no"},
 			{"Spaced dry-run none before subverb", "kubectl rollout --dry-run none restart deployment nginx", "yes"},
+			{"Exec with dry-run in the container command", "kubectl exec nginx -- rm -rf / --dry-run=client", "yes"},
+			{"Exec with spaced dry-run in the container command", "kubectl exec nginx -- myapp --dry-run server", "yes"},
+			{"Run with dry-run in the container command", "kubectl run nginx --image=nginx -- --dry-run=client", "yes"},
+			{"Delete with dry-run after end of flags", "kubectl delete pod nginx -- --dry-run=client", "yes"},
+			{"Dry-run before end of flags", "kubectl delete pod nginx --dry-run=client -- extra", "no"},
 		},
 		"shell redirections": {
 			{"Get with output redirection", "kubectl get pods > pods.txt", "unknown"},
@@ -231,6 +236,9 @@ func TestKubectlAnalyzerComponents(t *testing.T) {
 			{"echo --dry-run", "", "", false},                // Bare --dry-run without client/server value
 			{"echo --dry-run=client", "", "", true},          // The current implementation doesn't check if it's kubectl
 			{"kubectl rollout status deployment nginx", "rollout", "status", false},
+			{"kubectl exec nginx -- rm --dry-run=client", "exec", "nginx", false},
+			{"kubectl delete pod nginx -- --dry-run server", "delete", "pod", false},
+			{"kubectl delete pod nginx --dry-run=server -- extra", "delete", "pod", true},
 		}
 
 		for _, tt := range tests {

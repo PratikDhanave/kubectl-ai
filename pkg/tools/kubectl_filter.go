@@ -242,6 +242,11 @@ func parseKubectlArgs(args []string) (verb, subVerb string, hasDryRun bool) {
 	dryRunValid := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			// Everything after "--" is a positional argument (for exec and run,
+			// the command for the container), not a kubectl flag.
+			break
+		}
 		if arg == "--dry-run" {
 			dryRunCount++
 			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
