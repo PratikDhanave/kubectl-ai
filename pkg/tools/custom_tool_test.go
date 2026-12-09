@@ -176,3 +176,20 @@ func TestCustomTool_CloneWithExecutor(t *testing.T) {
 		t.Errorf("expected workdir '/tmp', got %q", mockExec.CapturedWorkDir)
 	}
 }
+
+func TestCustomTool_RunInvalidCommand(t *testing.T) {
+	tool, err := NewCustomTool(CustomToolConfig{Name: "helm", Command: "helm"})
+	if err != nil {
+		t.Fatalf("NewCustomTool: %v", err)
+	}
+	ctx := context.WithValue(context.Background(), WorkDirKey, t.TempDir())
+
+	for _, args := range []map[string]any{
+		{"command": nil},
+		{"command": 42},
+	} {
+		if _, err := tool.Run(ctx, args); err == nil {
+			t.Errorf("Run(%v) returned nil error, want an error for a non-string command", args)
+		}
+	}
+}

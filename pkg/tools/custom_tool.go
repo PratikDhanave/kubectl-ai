@@ -125,12 +125,14 @@ func (t *CustomTool) addCommandPrefix(inputCmd string) (string, error) {
 
 // Run executes the external command defined for the custom tool.
 func (t *CustomTool) Run(ctx context.Context, args map[string]any) (any, error) {
-	var command string
 	cmdVal, ok := args["command"]
 	if !ok {
 		return nil, fmt.Errorf("command not found in args")
 	}
-	command = cmdVal.(string)
+	command, ok := cmdVal.(string)
+	if !ok {
+		return nil, fmt.Errorf("command must be a string, got %T", cmdVal)
+	}
 
 	command, err := t.addCommandPrefix(command)
 	if err != nil {

@@ -88,7 +88,14 @@ Possible values:
 func (t *BashTool) Run(ctx context.Context, args map[string]any) (any, error) {
 	kubeconfig := ctx.Value(KubeconfigKey).(string)
 	workDir := ctx.Value(WorkDirKey).(string)
-	command := args["command"].(string)
+	commandVal, ok := args["command"]
+	if !ok || commandVal == nil {
+		return &sandbox.ExecResult{Command: "", Error: "bash command not provided or is nil"}, nil
+	}
+	command, ok := commandVal.(string)
+	if !ok {
+		return &sandbox.ExecResult{Command: fmt.Sprint(commandVal), Error: "bash command must be a string"}, nil
+	}
 
 	if err := validateCommand(command); err != nil {
 		return &sandbox.ExecResult{Command: command, Error: err.Error()}, nil
